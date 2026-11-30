@@ -28,6 +28,15 @@ pub struct Config {
     pub night_light: NightLightConfig,
     pub lens: LensConfig,
     pub mail: MailConfig,
+    pub drop: DropConfig,
+}
+
+/// Onyx Drop: files to and from an iPhone over Wi-Fi (see
+/// [`crate::onyx_drop`]). Off until turned on: it listens on the network.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct DropConfig {
+    pub enabled: bool,
 }
 
 /// Email on the island.
@@ -175,6 +184,7 @@ impl Default for Config {
             night_light: NightLightConfig::default(),
             lens: LensConfig::default(),
             mail: MailConfig::default(),
+            drop: DropConfig::default(),
         }
     }
 }

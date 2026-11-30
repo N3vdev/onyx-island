@@ -247,6 +247,7 @@ pub fn draw(app: &mut SettingsApp, ctx: &egui::Context) {
                     Page::Tasks => crate::tasks_page::show(app, ui),
                     Page::NightLight => crate::night_light_page::show(app, ui),
                     Page::Lens => crate::lens_page::show(app, ui),
+                    Page::Drop => crate::drop_page::show(app, ui),
                     Page::About => about(app, ui),
                 }
                 if let Some(status) = &app.status {
@@ -280,6 +281,7 @@ fn sidebar(app: &mut SettingsApp, ui: &mut egui::Ui) {
         (Page::Tasks, "To-do"),
         (Page::NightLight, "Night light"),
         (Page::Lens, "Lens"),
+        (Page::Drop, "Onyx Drop"),
     ];
     for (page, label) in pages {
         let (rect, response) =
@@ -451,6 +453,19 @@ fn nav_item(
                 [lens + egui::vec2(3.6, 3.6), center + egui::vec2(6.5, 6.5)],
                 Stroke::new(1.8, color),
             );
+        }
+        Page::Drop => {
+            // A phone, and an arrow from it.
+            ui.painter().rect_stroke(
+                egui::Rect::from_center_size(center + egui::vec2(-2.5, 0.0), egui::vec2(9.0, 15.0)),
+                CornerRadius::same(2),
+                stroke,
+                egui::StrokeKind::Middle,
+            );
+            let (from, to) = (center + egui::vec2(3.0, 0.0), center + egui::vec2(8.5, 0.0));
+            ui.painter().line_segment([from, to], stroke);
+            ui.painter().line_segment([to, to + egui::vec2(-2.8, -2.8)], stroke);
+            ui.painter().line_segment([to, to + egui::vec2(-2.8, 2.8)], stroke);
         }
         Page::About => {
             ui.painter().circle_stroke(center, 7.0, stroke);

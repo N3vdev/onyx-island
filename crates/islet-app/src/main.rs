@@ -17,6 +17,7 @@ mod island_window;
 mod logging;
 mod night_light;
 mod occlusion;
+mod onyx_drop;
 mod paths;
 mod restart;
 mod settings;
@@ -78,10 +79,22 @@ fn run(paths: Paths) -> Result<(), Box<dyn std::error::Error>> {
         let _ = SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
     }
 
+    // "Send to iPhone" in File Explorer starts Onyx with `--drop <file>`:
+    // the running island takes the files.
+    let dropped = onyx_drop::paths_from_args();
     let Some(_instance) = acquire_single_instance()? else {
+        if !dropped.is_empty() && !onyx_drop::hand_to_island(&dropped, std::time::Duration::from_secs(10)) {
+            tracing::warn!("Onyx Drop: the running island did not take the files");
+        }
         tracing::info!("another Islet instance is already running; exiting");
         return Ok(());
     };
+    if !dropped.is_empty() {
+        // Onyx was not running: it starts, then takes them itself.
+        std::thread::spawn(move || {
+            onyx_drop::hand_to_island(&dropped, std::time::Duration::from_secs(30));
+        });
+    }
 
     std::fs::create_dir_all(&paths.config_dir)?;
     std::fs::create_dir_all(&paths.data_dir)?;
@@ -114,7 +127,9 @@ fn run(paths: Paths) -> Result<(), Box<dyn std::error::Error>> {
     let shared = Arc::new(RwLock::new(config));
     let mut demo = false;
     let mut demo_state = None;
-    for arg in std::env::args().skip(1) {
+    // Not `args()`: a dropped file's path need not be valid Unicode.
+    for arg in std::env::args_os().skip(1) {
+        let arg = arg.to_string_lossy();
         if arg == "--demo" {
             demo = true;
         } else if let Some(value) = arg.strip_prefix("--demo-state=") {
