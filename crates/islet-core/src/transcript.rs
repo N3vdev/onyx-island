@@ -574,6 +574,26 @@ fn is_false_start(token: &Token, next: &Token) -> bool {
     if lone_capital && !cut_off {
         return false;
     }
+    // "The there is a gap", "a we can": an article runs straight into a
+    // word no article comes before, so it was a start given up.
+    const NO_ARTICLE: &[&str] = &[
+        "there", "i", "we", "they", "he", "she", "you", "my", "our", "your", "their", "these", "those",
+    ];
+    if matches!(key.as_str(), "the" | "a" | "an") && token.trail.is_empty() && NO_ARTICLE.contains(&next_key.as_str()) {
+        return true;
+    }
+    // "the clock click button": a word of five letters or more, said again
+    // with one letter changed (a misheard first try, then the word).
+    if token.trail.is_empty()
+        && key.len() >= 5
+        && key.len() == next_key.len()
+        && key.chars().next() == next_key.chars().next()
+        && key.chars().zip(next_key.chars()).filter(|(a, b)| a != b).count() == 1
+        && key.chars().all(|c| c.is_ascii_lowercase())
+        && next_key.chars().all(|c| c.is_ascii_lowercase())
+    {
+        return true;
+    }
     next_key.len() > key.len()
         && next_key.starts_with(&key)
         && (cut_off || (key.len() <= 3 && !SHORT_WORDS.contains(&key.as_str())))
@@ -1788,15 +1808,19 @@ fn given_up(tokens: &[Token], out: &mut Vec<Token>, cue_end: usize) -> Option<us
         return None;
     }
     let mut end = cue_end;
-    for apology in [&["sorry"][..], &["i'm", "sorry"], &["i", "am", "sorry"]] {
-        let said = apology.iter().enumerate().all(|(offset, word)| {
-            tokens.get(end + offset).is_some_and(|token| !token.verbatim && norm(token) == *word)
-        });
-        let last = end + apology.len();
-        if said && (last == tokens.len() || closes_phrase(&tokens[last - 1])) {
-            end += apology.len();
-            break;
+    // "Never mind. Sorry, sorry.": each apology goes.
+    'apologies: loop {
+        for apology in [&["sorry"][..], &["i'm", "sorry"], &["i", "am", "sorry"]] {
+            let said = apology.iter().enumerate().all(|(offset, word)| {
+                tokens.get(end + offset).is_some_and(|token| !token.verbatim && norm(token) == *word)
+            });
+            let last = end + apology.len();
+            if said && (last == tokens.len() || closes_phrase(&tokens[last - 1])) {
+                end += apology.len();
+                continue 'apologies;
+            }
         }
+        break;
     }
     if !(closes_phrase(&tokens[end - 1]) || end == tokens.len()) {
         return None;
@@ -3370,6 +3394,9 @@ pub fn rewrite_rejection(original: &str, rewrite: &str) -> Option<RewriteRejecti
     if asked && !rewrite.contains('?') {
         return Some(RewriteRejection::Question);
     }
+    if added_connector(original, rewrite) {
+        return Some(RewriteRejection::NovelContent);
+    }
     // Every longer word must come from what was said (or be a spelling fix
     // of it), apart from the odd synonym ("instead" for "alternative").
     let novel = after
@@ -3385,6 +3412,51 @@ pub fn rewrite_rejection(original: &str, rewrite: &str) -> Option<RewriteRejecti
         })
         .count();
     (novel > 1 + after.len() / 10).then_some(RewriteRejection::NovelContent)
+}
+
+/// "Instead, keep the old one." -> "Therefore, keep the old one.":
+/// a linking word that changes how two sentences relate, added with nothing
+/// like it said ("but" allows "however", "so" allows "therefore").
+fn added_connector(original: &str, rewrite: &str) -> bool {
+    const FAMILIES: &[(&[&str], &[&str])] = &[
+        (
+            &["however", "nevertheless", "nonetheless"],
+            &["but", "though", "although", "yet", "still", "however", "nevertheless", "nonetheless"],
+        ),
+        (
+            &["therefore", "thus", "hence", "consequently", "accordingly"],
+            &["so", "therefore", "thus", "hence", "consequently", "accordingly", "because", "since"],
+        ),
+        (&["instead", "rather"], &["instead", "rather", "not"]),
+        (&["otherwise"], &["otherwise", "else", "or"]),
+        (&["meanwhile"], &["meanwhile", "while"]),
+    ];
+    let words = |text: &str| -> Vec<String> {
+        text.split(|c: char| !c.is_alphanumeric() && c != '\'')
+            .filter(|word| !word.is_empty())
+            .map(str::to_lowercase)
+            .collect()
+    };
+    // Only where a word links sentences: opening one, or set off by a comma
+    // ("Instead, it…", "it is, however, slow"), not "instead of X".
+    let linking = |text: &str| -> Vec<String> {
+        let mut out = Vec::new();
+        let mut opens = true;
+        for piece in text.split_whitespace() {
+            let word = piece.trim_matches(|c: char| !c.is_alphanumeric()).to_lowercase();
+            if opens || piece.ends_with(',') {
+                out.push(word);
+            }
+            opens = piece.ends_with(['.', '!', '?', ';', ':']) || piece.contains('\n');
+        }
+        out
+    };
+    let said = words(original);
+    let (said_links, typed_links) = (linking(original), linking(rewrite));
+    FAMILIES.iter().any(|(added, allowed)| {
+        let count = |list: &[String]| list.iter().filter(|word| added.contains(&word.as_str())).count();
+        count(&typed_links) > count(&said_links) && !said.iter().any(|word| allowed.contains(&word.as_str()))
+    })
 }
 
 /// Words a professional rewrite may add or drop freely: grammar, politeness
@@ -3413,11 +3485,6 @@ fn rewrite_stem(word: &str) -> &str {
     word
 }
 
-/// The professional rewrite's extra check, on top of `rewrite_rejection`:
-/// rewording is fine, but at least three quarters of what was said must
-/// still be there ("make a revision plan for physics" must not become "a
-/// literature review").
-#[must_use]
 /// "and I sent an email, but nobody has replied." -> "and I sent an
 /// email.": a whole clause gone. Each clause of what was said with two or
 /// more content words must keep at least one of them (or a spelling of it)
@@ -3446,6 +3513,11 @@ fn dropped_clause(original: &str, rewrite: &str) -> bool {
         .any(|clause| clause.len() >= 2 && !clause.iter().any(survives))
 }
 
+/// The professional rewrite's extra check, on top of `rewrite_rejection`:
+/// rewording is fine, but at least three quarters of what was said must
+/// still be there ("make a revision plan for physics" must not become "a
+/// literature review").
+#[must_use]
 pub fn professional_rejection(original: &str, rewrite: &str) -> Option<RewriteRejection> {
     let words = |text: &str| -> std::collections::BTreeSet<String> {
         content_words(&text.replace('\u{2019}', "'"))
@@ -4251,6 +4323,29 @@ mod tests {
         assert_eq!(
             clean("We sold 5 cars. Sorry, 2 cars were returned.", &o),
             "We sold 5 cars. Sorry, 2 cars were returned."
+        );
+    }
+
+    #[test]
+    fn doubled_apologies_and_misheard_first_tries_are_dropped() {
+        let o = options();
+        assert_eq!(
+            clean("When the user opens the menu it should quickly never mind. Sorry, sorry. When the user taps the clock click button the item is removed. The there should be an undo button.", &o),
+            "When the user taps the click button the item is removed. There should be an undo button."
+        );
+        assert_eq!(clean("Put these those boxes away.", &o), "Put those boxes away.");
+        assert_eq!(clean("Go to the store. Then go home.", &o), "Go to the store. Then go home.");
+        assert_eq!(clean("The work week is long.", &o), "The work week is long.");
+        let said = "The form should not ask for a city. Instead, it should only show the saved address.";
+        for added in ["Therefore", "However, instead"] {
+            assert_eq!(
+                rewrite_rejection(said, &format!("The form should not ask for a city. {added}, it should only show the saved address.")),
+                Some(RewriteRejection::NovelContent)
+            );
+        }
+        assert_eq!(
+            rewrite_rejection("It works but it is slow.", "It works. However, it is slow."),
+            None
         );
     }
 
