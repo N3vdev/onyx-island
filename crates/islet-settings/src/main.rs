@@ -14,7 +14,6 @@ mod lens_page;
 mod mail_page;
 mod tasks_page;
 mod night_light_page;
-mod drop_page;
 mod onboarding;
 mod practice;
 mod showcase;
@@ -68,7 +67,6 @@ fn main() -> eframe::Result {
         Some("widgets") => Page::Widgets,
         Some("night-light" | "night") => Page::NightLight,
         Some("lens") => Page::Lens,
-        Some("drop" | "onyx-drop") => Page::Drop,
         Some("tasks" | "todo") => Page::Tasks,
         Some("about") => Page::About,
         _ => Page::General,
@@ -117,7 +115,6 @@ pub enum Page {
     Tasks,
     NightLight,
     Lens,
-    Drop,
     About,
 }
 

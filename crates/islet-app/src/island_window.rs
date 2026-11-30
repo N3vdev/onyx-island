@@ -376,12 +376,6 @@ pub struct IslandHost {
     spotify_key_saved: Option<bool>,
     /// The screen-search helper and its shortcut.
     lens: Option<crate::lens::Lens>,
-    /// Onyx Drop's server, while it is on.
-    onyx_drop: Option<crate::onyx_drop::OnyxDrop>,
-    /// Files from the phone in the current run of them (one notice for
-    /// a batch), and when the last came.
-    drop_batch: Vec<std::path::PathBuf>,
-    drop_batch_at: Option<std::time::Instant>,
     loopback: Option<Loopback>,
     volume: Option<VolumeHandle>,
     real_bars: bool,
@@ -540,9 +534,6 @@ impl IslandHost {
             collapse_grace_until: None,
             spotify_key_saved: None,
             lens: None,
-            onyx_drop: None,
-            drop_batch: Vec::new(),
-            drop_batch_at: None,
             loopback: None,
             volume,
             real_bars: config.media.real_bars,
@@ -617,7 +608,6 @@ impl IslandHost {
             let mut lens = crate::lens::Lens::new(HWND(hwnd as *mut _));
             lens.configure(&config.lens);
             host.lens = Some(lens);
-            host.set_onyx_drop(config.drop.enabled);
         }
         // After the demo is set up: the demo never tucks.
         host.update_window_events();
@@ -632,7 +622,6 @@ impl IslandHost {
 
     pub fn shutdown(&mut self) {
         self.file_drop = None;
-        self.onyx_drop = None;
         self.converter_job = None;
         self.release_calculator_focus();
         unsafe {
@@ -694,7 +683,6 @@ impl IslandHost {
         }
         if let Some(lens) = &mut self.lens {
             lens.configure(&config.lens);
-            self.set_onyx_drop(config.drop.enabled);
         }
         self.anchor_top = config.general.position.home_is_top();
         self.hide_in_fullscreen = config.general.hide_in_fullscreen;
@@ -1194,17 +1182,6 @@ impl IslandHost {
             crate::gmail::WM_APP_GMAIL => {
                 self.on_gmail();
                 Some(LRESULT(0))
-            }
-            crate::onyx_drop::WM_APP_DROP => {
-                self.on_onyx_drop();
-                Some(LRESULT(0))
-            }
-            windows::Win32::UI::WindowsAndMessaging::WM_COPYDATA => {
-                // SAFETY: lparam is this WM_COPYDATA's data, read before
-                // returning.
-                let paths = unsafe { crate::onyx_drop::paths_from_copydata(lparam) }?;
-                self.offer_to_phone(&paths);
-                Some(LRESULT(1))
             }
             crate::bluetooth::WM_APP_BLUETOOTH => {
                 self.on_bluetooth();
@@ -2423,122 +2400,8 @@ impl IslandHost {
                 self.refresh_tasks();
                 true
             }
-            Some(NoticeAction::ShowReceived) => {
-                self.show_received();
-                self.dispatch(IslandEvent::SetDone(None));
-                true
-            }
             None => false,
         }
-    }
-
-    /// Onyx Drop on or off: its server, and the "Send to iPhone" entry in
-    /// File Explorer's right-click menu.
-    fn set_onyx_drop(&mut self, enabled: bool) {
-        if enabled == self.onyx_drop.is_some() {
-            return;
-        }
-        crate::onyx_drop::set_context_menu(enabled);
-        if !enabled {
-            self.onyx_drop = None;
-            return;
-        }
-        let dir = crate::paths::Paths::discover().config_dir;
-        match crate::onyx_drop::OnyxDrop::start(self.hwnd, &dir) {
-            Ok(server) => self.onyx_drop = Some(server),
-            Err(error) => {
-                tracing::warn!(%error, "Onyx Drop could not start");
-                self.drop_notice(
-                    "Onyx Drop couldn't start",
-                    "Another app is using its network port".to_owned(),
-                    islet_core::island::AlertLevel::Error,
-                    false,
-                );
-            }
-        }
-    }
-
-    fn drop_notice(&mut self, title: &str, body: String, level: islet_core::island::AlertLevel, show: bool) {
-        self.dispatch(IslandEvent::SetDone(Some(NotificationCard {
-            source: String::new(),
-            title: title.to_owned(),
-            body,
-            level,
-            icon: None,
-            action: show.then_some(islet_core::island::NoticeAction::ShowReceived),
-            progress: None,
-            device: None,
-        })));
-    }
-
-    /// Files chosen with "Send to iPhone": they wait for the phone.
-    fn offer_to_phone(&mut self, paths: &[std::path::PathBuf]) {
-        use islet_core::island::AlertLevel;
-        let Some(server) = &self.onyx_drop else {
-            self.drop_notice("Onyx Drop is off", "Turn it on in Settings".to_owned(), AlertLevel::Info, false);
-            return;
-        };
-        if server.offer(paths) == 0 {
-            self.drop_notice("Nothing to send", "Onyx Drop sends files, not folders".to_owned(), AlertLevel::Info, false);
-            return;
-        }
-        let waiting = server.waiting();
-        let files = if waiting == 1 { "1 file".to_owned() } else { format!("{waiting} files") };
-        self.drop_notice(
-            "Ready for your iPhone",
-            format!("Run Onyx Drop on your iPhone to get {files}"),
-            AlertLevel::Info,
-            false,
-        );
-    }
-
-    /// News from Onyx Drop: files from the phone, or files it took.
-    fn on_onyx_drop(&mut self) {
-        use islet_core::island::AlertLevel;
-        let Some(server) = &self.onyx_drop else { return };
-        let events: Vec<_> = server.events.try_iter().collect();
-        for event in events {
-            match event {
-                crate::onyx_drop::Event::Received(path) => {
-                    // Files a few seconds apart are one batch, one notice.
-                    let now = std::time::Instant::now();
-                    if self.drop_batch_at.is_none_or(|at| now.duration_since(at).as_secs_f64() > 10.0) {
-                        self.drop_batch.clear();
-                    }
-                    self.drop_batch.push(path);
-                    self.drop_batch_at = Some(now);
-                    let title = match self.drop_batch.as_slice() {
-                        [one] => one.file_name().map_or_else(|| "a file".to_owned(), |n| n.to_string_lossy().into_owned()),
-                        many => format!("{} files", many.len()),
-                    };
-                    self.drop_notice(
-                        &format!("From iPhone: {title}"),
-                        "Saved to Downloads \u{203a} Onyx Drop".to_owned(),
-                        AlertLevel::Success,
-                        true,
-                    );
-                }
-                crate::onyx_drop::Event::Sent { name, waiting } => {
-                    let body = if waiting == 0 { name } else { format!("{name} \u{00b7} {waiting} more waiting") };
-                    self.drop_notice("Sent to iPhone", body, AlertLevel::Success, false);
-                }
-            }
-        }
-    }
-
-    /// Shows the files that just came from the phone in File Explorer.
-    fn show_received(&self) {
-        let folder = self
-            .onyx_drop
-            .as_ref()
-            .map_or_else(crate::onyx_drop::received_folder, |server| server.folder().to_path_buf());
-        if let [one] = self.drop_batch.as_slice() {
-            if one.exists() && select_in_explorer(one) {
-                return;
-            }
-        }
-        // Our own folder (not a name from the phone) as a plain argument.
-        let _ = std::process::Command::new("explorer.exe").arg(&folder).spawn();
     }
 
     /// Downloads the AI dictation model on a worker thread; its progress
@@ -4286,25 +4149,6 @@ impl IslandHost {
 impl Drop for IslandHost {
     fn drop(&mut self) {
         self.shutdown();
-    }
-}
-
-/// Opens File Explorer with `path` selected, through the shell rather than
-/// a command line (a name from the phone could hold commas Explorer would
-/// read as switches). Whether it worked.
-fn select_in_explorer(path: &std::path::Path) -> bool {
-    use windows::Win32::UI::Shell::{ILCreateFromPathW, ILFree, SHOpenFolderAndSelectItems};
-    let wide = windows::core::HSTRING::from(path.as_os_str());
-    // SAFETY: the item list is made from a live wide string and freed after
-    // the call; this thread has COM initialized (OLE, for file drops).
-    unsafe {
-        let item = ILCreateFromPathW(&wide);
-        if item.is_null() {
-            return false;
-        }
-        let shown = SHOpenFolderAndSelectItems(item, None, 0).is_ok();
-        ILFree(Some(item));
-        shown
     }
 }
 

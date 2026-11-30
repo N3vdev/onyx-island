@@ -441,8 +441,6 @@ pub enum NoticeAction {
     StartBreak,
     /// Start another focus session.
     StartFocus,
-    /// Show the files that came from the phone (Onyx Drop).
-    ShowReceived,
 }
 
 impl NotificationCard {
@@ -455,7 +453,6 @@ impl NotificationCard {
             (NoticeAction::TaskDone(_), _) => "Done",
             (NoticeAction::StartBreak, _) => "Break",
             (NoticeAction::StartFocus, _) => "Focus",
-            (NoticeAction::ShowReceived, _) => "Show",
         })
     }
 
