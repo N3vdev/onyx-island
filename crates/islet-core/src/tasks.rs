@@ -466,36 +466,46 @@ pub enum TaskItem {
     ClearDone,
 }
 
-/// The tasks page: wide enough for a task and its time on one line.
-pub const WIDTH: f32 = 440.0;
-pub const HEIGHT: f32 = 268.0;
+/// The tasks page: the calculator's size, like every widget page, so paging
+/// between them keeps the island still. Two columns: the title, count and
+/// buttons on the left; the tasks and the line to type one on the right.
+pub const WIDTH: f32 = crate::widgets::CALCULATOR_WIDTH;
+pub const HEIGHT: f32 = crate::widgets::CALCULATOR_HEIGHT;
 /// The focus pill: a ring and the time left.
 pub const FOCUS_PILL_WIDTH: f32 = 96.0;
 /// Task lines shown at once.
-pub const LINES: usize = 4;
+pub const LINES: usize = 3;
 
 pub const PAD: f32 = 24.0;
 pub const HEADER_Y: f32 = 20.0;
-pub const LIST_Y: f32 = 62.0;
-pub const LINE_HEIGHT: f32 = 34.0;
-pub const INPUT_HEIGHT: f32 = 38.0;
+/// The left column's width: title, count and buttons.
+pub const SIDE_WIDTH: f32 = 128.0;
+/// Where the tasks' column starts.
+pub const LIST_X: f32 = PAD + SIDE_WIDTH + 16.0;
+/// Space above the tasks and below the line to type one.
+pub const EDGE: f32 = 14.0;
+pub const LIST_Y: f32 = EDGE;
+pub const LINE_HEIGHT: f32 = 32.0;
+pub const INPUT_HEIGHT: f32 = 36.0;
 
 impl TasksCard {
-    /// The focus button, top right.
+    /// The focus button, bottom left, level with the line to type a task.
     #[must_use]
     pub fn focus_button(&self) -> Rect {
-        Rect::new(WIDTH - PAD - 124.0, HEADER_Y - 4.0, 124.0, 30.0)
+        Rect::new(PAD, HEIGHT - EDGE - 33.0, SIDE_WIDTH, 30.0)
     }
 
-    /// "Clear done" beside the count, when there are done tasks.
+    /// "Clear done" above the focus button, when there are done tasks.
     #[must_use]
     pub fn clear_button(&self) -> Option<Rect> {
-        (self.done > 0).then(|| Rect::new(WIDTH - PAD - 124.0 - 8.0 - 84.0, HEADER_Y - 4.0, 84.0, 30.0))
+        (self.done > 0).then(|| Rect::new(PAD, HEIGHT - EDGE - 33.0 - 8.0 - 30.0, SIDE_WIDTH, 30.0))
     }
 
+    /// A task's line in the right column (its hover reaches 8 px past the
+    /// text on either side).
     #[must_use]
     pub fn line_rect(index: usize) -> Rect {
-        Rect::new(PAD - 8.0, LIST_Y + index as f32 * LINE_HEIGHT, WIDTH - 2.0 * PAD + 16.0, LINE_HEIGHT)
+        Rect::new(LIST_X - 8.0, LIST_Y + index as f32 * LINE_HEIGHT, WIDTH - PAD - LIST_X + 16.0, LINE_HEIGHT)
     }
 
     /// The remove button at the end of a line (shown while it is hovered).
@@ -507,7 +517,7 @@ impl TasksCard {
 
     #[must_use]
     pub fn input_rect() -> Rect {
-        Rect::new(PAD - 8.0, HEIGHT - PAD + 2.0 - INPUT_HEIGHT, WIDTH - 2.0 * PAD + 16.0, INPUT_HEIGHT)
+        Rect::new(LIST_X - 8.0, HEIGHT - EDGE - INPUT_HEIGHT, WIDTH - PAD - LIST_X + 16.0, INPUT_HEIGHT)
     }
 
     /// What is under (`x`, `y`), in the page's own coordinates.
@@ -679,7 +689,7 @@ mod tests {
         let (x, y) = center(TasksCard::input_rect());
         assert_eq!(card.item_at(x, y), Some(TaskItem::Input));
         // An empty line is nothing.
-        let (x, y) = center(TasksCard::line_rect(3));
+        let (x, y) = center(TasksCard::line_rect(2));
         assert_eq!(card.item_at(x, y), None);
         // Nothing overlaps: the input sits below the last line.
         assert!(TasksCard::line_rect(LINES - 1).bottom() <= TasksCard::input_rect().y);

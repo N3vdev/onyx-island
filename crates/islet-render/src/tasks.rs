@@ -65,13 +65,26 @@ impl Gfx {
             _ => None,
         };
 
-        // Header: the title and what is left.
-        self.draw_text("To-do", FormatId::Title, x0 + tasks::PAD, y0 + tasks::HEADER_Y, 80.0, 24.0, color(TEXT, alpha))?;
+        // Left column: the title and what is left.
+        self.draw_text("To-do", FormatId::Title, x0 + tasks::PAD, y0 + tasks::HEADER_Y, tasks::SIDE_WIDTH, 24.0, color(TEXT, alpha))?;
         let left = match card.open {
             0 => "All done".to_owned(),
             open => format!("{open} left"),
         };
-        self.draw_text(&left, FormatId::Sub, x0 + tasks::PAD + 62.0, y0 + tasks::HEADER_Y + 4.0, 90.0, 18.0, color(MUTED, alpha))?;
+        self.draw_text(&left, FormatId::Sub, x0 + tasks::PAD, y0 + tasks::HEADER_Y + 28.0, tasks::SIDE_WIDTH, 18.0, color(MUTED, alpha))?;
+        // More than fit: where the rest are (the clear button takes this
+        // space when there are done tasks).
+        if card.open > tasks::LINES && card.done == 0 {
+            self.draw_text(
+                &format!("+{} more in Settings", card.open - tasks::LINES),
+                FormatId::TaskWhen,
+                x0 + tasks::PAD,
+                y0 + tasks::HEADER_Y + 50.0,
+                tasks::SIDE_WIDTH,
+                14.0,
+                color(MUTED, 0.7 * alpha),
+            )?;
+        }
 
         if let Some(clear) = card.clear_button() {
             let rect = at(clear);
@@ -85,14 +98,14 @@ impl Gfx {
         // The tasks.
         if card.lines.is_empty() {
             let message = if card.done > 0 { "Everything's done. Nice." } else { "Nothing to do yet." };
-            let list = at(Rect::new(0.0, tasks::LIST_Y, tasks::WIDTH, tasks::LINE_HEIGHT * 2.0));
-            self.draw_text(message, FormatId::Button, list.x, list.y + 18.0, list.width, 24.0, color(MUTED, alpha))?;
+            let list = at(TasksCard::line_rect(0));
+            self.draw_text(message, FormatId::Button, list.x, list.y + 14.0, list.width, 24.0, color(MUTED, alpha))?;
             self.draw_text(
-                "Type below. Add a time and you'll be reminded: \u{201c}call Sam at 5pm\u{201d}",
+                "Try \u{201c}call Sam at 5pm\u{201d} for a reminder",
                 FormatId::CalculatorKey,
-                list.x + tasks::PAD,
-                list.y + 44.0,
-                list.width - 2.0 * tasks::PAD,
+                list.x,
+                list.y + 42.0,
+                list.width,
                 20.0,
                 color(MUTED, 0.75 * alpha),
             )?;
@@ -111,7 +124,7 @@ impl Gfx {
                 self.draw_tick(cx, cy, color(TEXT, 0.8 * alpha))?;
             }
             // The task, and when its reminder is.
-            let when_width = if line.when.is_some() { 120.0 } else { 0.0 };
+            let when_width = if line.when.is_some() { 104.0 } else { 0.0 };
             let remove = if row_hover { 30.0 } else { 0.0 };
             let text_x = row.x + 36.0;
             let text_width = row.right() - text_x - when_width - remove - 8.0;
@@ -128,18 +141,6 @@ impl Gfx {
                 }
                 self.draw_cross(button.x + button.width * 0.5, button.y + button.height * 0.5, 4.0, self.ink(if lit { TEXT } else { MUTED }, alpha))?;
             }
-        }
-        if card.open > tasks::LINES {
-            let row = at(TasksCard::line_rect(tasks::LINES - 1));
-            self.draw_text(
-                &format!("+{} more in Settings", card.open - tasks::LINES),
-                FormatId::TaskWhen,
-                row.x,
-                row.bottom() - 2.0,
-                row.width - 8.0,
-                14.0,
-                color(MUTED, 0.7 * alpha),
-            )?;
         }
 
         // Where a task is typed.
