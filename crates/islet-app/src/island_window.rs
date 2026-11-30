@@ -2532,16 +2532,13 @@ impl IslandHost {
             .onyx_drop
             .as_ref()
             .map_or_else(crate::onyx_drop::received_folder, |server| server.folder().to_path_buf());
-        let mut command = std::process::Command::new("explorer.exe");
-        match self.drop_batch.as_slice() {
-            [one] if one.exists() => {
-                command.arg(format!("/select,{}", one.display()));
-            }
-            _ => {
-                command.arg(&folder);
+        if let [one] = self.drop_batch.as_slice() {
+            if one.exists() && select_in_explorer(one) {
+                return;
             }
         }
-        let _ = command.spawn();
+        // Our own folder (not a name from the phone) as a plain argument.
+        let _ = std::process::Command::new("explorer.exe").arg(&folder).spawn();
     }
 
     /// Downloads the AI dictation model on a worker thread; its progress
@@ -4289,6 +4286,25 @@ impl IslandHost {
 impl Drop for IslandHost {
     fn drop(&mut self) {
         self.shutdown();
+    }
+}
+
+/// Opens File Explorer with `path` selected, through the shell rather than
+/// a command line (a name from the phone could hold commas Explorer would
+/// read as switches). Whether it worked.
+fn select_in_explorer(path: &std::path::Path) -> bool {
+    use windows::Win32::UI::Shell::{ILCreateFromPathW, ILFree, SHOpenFolderAndSelectItems};
+    let wide = windows::core::HSTRING::from(path.as_os_str());
+    // SAFETY: the item list is made from a live wide string and freed after
+    // the call; this thread has COM initialized (OLE, for file drops).
+    unsafe {
+        let item = ILCreateFromPathW(&wide);
+        if item.is_null() {
+            return false;
+        }
+        let shown = SHOpenFolderAndSelectItems(item, None, 0).is_ok();
+        ILFree(Some(item));
+        shown
     }
 }
 

@@ -189,7 +189,21 @@ fn serve(shared: &Shared, stream: TcpStream) -> io::Result<()> {
     stream.set_write_timeout(Some(IO_TIMEOUT))?;
     let mut writer = stream.try_clone()?;
     let mut reader = BufReader::with_capacity(64 * 1024, stream);
-    let Some(head) = read_head(&mut reader)? else {
+    let answered = answer(shared, &mut reader, &mut writer);
+    // Close gently: closing with unread input resets the connection, and
+    // the reset can overtake the answer (a refusal mid-upload). So stop
+    // writing, then let a little of what is still coming arrive, within
+    // bounds.
+    let _ = writer.shutdown(std::net::Shutdown::Write);
+    let _ = reader.get_ref().set_read_timeout(Some(Duration::from_secs(1)));
+    let _ = io::copy(&mut reader.by_ref().take(256 * 1024), &mut io::sink());
+    answered
+}
+
+/// Reads one request and answers it.
+fn answer(shared: &Shared, reader: &mut BufReader<TcpStream>, writer: &mut TcpStream) -> io::Result<()> {
+    let (mut reader, mut writer) = (reader, writer);
+    let Some(head) = read_head(reader)? else {
         return respond(&mut writer, 400, "Bad Request", "text/plain", b"Bad request");
     };
     let key = protocol::load_or_create_key(&shared.config_dir)?;
@@ -240,18 +254,31 @@ fn serve(shared: &Shared, stream: TcpStream) -> io::Result<()> {
 
 /// The request head, up to the blank line (16 KB at most).
 fn read_head(reader: &mut BufReader<TcpStream>) -> io::Result<Option<protocol::Head>> {
+    const LIMIT: usize = 16 * 1024;
     let mut head = String::new();
     loop {
-        let mut line = String::new();
-        if reader.read_line(&mut line)? == 0 || head.len() + line.len() > 16 * 1024 {
+        let Some(line) = bounded_line(reader, LIMIT.saturating_sub(head.len()))? else {
             return Ok(None);
-        }
+        };
         if line == "\r\n" || line == "\n" {
             break;
         }
         head.push_str(&line);
     }
     Ok(protocol::parse_head(head.trim_end().replace("\r\n", "\n").replace('\n', "\r\n").as_str()))
+}
+
+/// One line, newline included, of at most `limit` bytes. None when the
+/// stream ends first or the line runs past the limit: nothing is read
+/// without bound, whatever is sent.
+fn bounded_line(reader: &mut BufReader<TcpStream>, limit: usize) -> io::Result<Option<String>> {
+    let mut line = String::new();
+    let read = reader.by_ref().take(limit as u64 + 1).read_line(&mut line)?;
+    Ok((read > 0 && read <= limit && line.ends_with('\n')).then_some(line))
+}
+
+fn malformed(what: &str) -> Upload {
+    Upload::Io(io::Error::new(io::ErrorKind::InvalidData, what.to_owned()))
 }
 
 enum Upload {
@@ -309,38 +336,66 @@ fn receive(shared: &Shared, reader: &mut BufReader<TcpStream>, head: &protocol::
             name = format!("{name}.{extension}");
         }
     }
-    let path = protocol::unique_path(&shared.folder, &name);
-    if let Err(error) = std::fs::rename(&part, &path) {
+    // Marked as from another computer, like a browser download, so Windows
+    // warns before running it.
+    let mut zone = part.clone().into_os_string();
+    zone.push(":Zone.Identifier");
+    let _ = std::fs::write(&zone, "[ZoneTransfer]\r\nZoneId=3\r\n");
+    let placed = place(&part, &shared.folder, &name);
+    if placed.is_err() {
         let _ = std::fs::remove_file(&part);
-        return Err(error.into());
     }
-    Ok(path)
+    Ok(placed?)
+}
+
+/// Gives the finished part file its name, never over an existing file: a
+/// hard link claims the name atomically (it fails if the name is taken, and
+/// the next number is tried), then the part name goes. Where hard links are
+/// not supported (a FAT drive), a checked rename.
+fn place(part: &Path, folder: &Path, name: &str) -> io::Result<PathBuf> {
+    for n in 1..10_000 {
+        let path = folder.join(protocol::numbered(name, n));
+        match std::fs::hard_link(part, &path) {
+            Ok(()) => {
+                let _ = std::fs::remove_file(part);
+                return Ok(path);
+            }
+            Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {}
+            Err(_) => {
+                let path = protocol::unique_path(folder, name);
+                std::fs::rename(part, &path)?;
+                return Ok(path);
+            }
+        }
+    }
+    Err(io::Error::other("no free name"))
 }
 
 /// A chunked body ("Transfer-Encoding: chunked"), up to the size limit.
 fn copy_chunked(reader: &mut BufReader<TcpStream>, out: &mut impl Write) -> Result<(), Upload> {
     let mut total = 0u64;
     loop {
-        let mut line = String::new();
-        if reader.read_line(&mut line)? == 0 {
-            return Err(Upload::Io(io::Error::new(io::ErrorKind::UnexpectedEof, "chunk cut short")));
-        }
+        let Some(line) = bounded_line(reader, 256)? else {
+            return Err(malformed("bad chunk header"));
+        };
         let size_text = line.trim().split(';').next().unwrap_or_default();
-        let size = u64::from_str_radix(size_text, 16)
-            .map_err(|_| Upload::Io(io::Error::new(io::ErrorKind::InvalidData, "bad chunk size")))?;
+        let size = u64::from_str_radix(size_text, 16).map_err(|_| malformed("bad chunk size"))?;
         if size == 0 {
-            // Trailers, then the blank line.
-            loop {
-                let mut trailer = String::new();
-                if reader.read_line(&mut trailer)? == 0 || trailer.trim().is_empty() {
+            // A few trailers at most, then the blank line.
+            for _ in 0..64 {
+                let Some(trailer) = bounded_line(reader, 8 * 1024)? else {
+                    return Err(malformed("bad trailer"));
+                };
+                if trailer.trim().is_empty() {
                     return Ok(());
                 }
             }
+            return Err(malformed("too many trailers"));
         }
-        total += size;
-        if total > protocol::MAX_UPLOAD {
-            return Err(Upload::TooLarge);
-        }
+        total = total
+            .checked_add(size)
+            .filter(|&total| total <= protocol::MAX_UPLOAD)
+            .ok_or(Upload::TooLarge)?;
         let copied = io::copy(&mut reader.take(size), out)?;
         if copied != size {
             return Err(Upload::Io(io::Error::new(io::ErrorKind::UnexpectedEof, "chunk cut short")));
@@ -553,6 +608,8 @@ mod tests {
         let reply = request(format!("POST /{key}/send?name=hello%20there.txt HTTP/1.1\r\nContent-Length: 5\r\n\r\nhello").as_bytes());
         assert!(reply.starts_with("HTTP/1.1 200"), "{reply}");
         assert_eq!(std::fs::read_to_string(folder.join("hello there.txt")).unwrap(), "hello");
+        let zone = std::fs::read_to_string(folder.join("hello there.txt:Zone.Identifier")).unwrap();
+        assert!(zone.contains("ZoneId=3"), "{zone}");
 
         let reply = request(
             format!("POST /{key}/send?name=hello%20there.txt HTTP/1.1\r\nTransfer-Encoding: chunked\r\nExpect: 100-continue\r\n\r\n3\r\nabc\r\n2\r\nde\r\n0\r\n\r\n")
@@ -564,6 +621,18 @@ mod tests {
         let reply = request(format!("POST /{key}/send?name=IMG_0001 HTTP/1.1\r\nContent-Length: 4\r\n\r\n%PDF").as_bytes());
         assert!(reply.contains("200 OK"), "{reply}");
         assert!(folder.join("IMG_0001.pdf").exists());
+
+        // A chunk size past the limit (one that would overflow a sum), and
+        // a header line with no end: refused, not read on and on.
+        let reply = request(
+            format!("POST /{key}/send?name=big HTTP/1.1\r\nTransfer-Encoding: chunked\r\n\r\n1\r\na\r\nffffffffffffffff\r\n").as_bytes(),
+        );
+        assert!(reply.starts_with("HTTP/1.1 413"), "{reply}");
+        let mut endless = b"GET /".to_vec();
+        endless.extend(std::iter::repeat_n(b'a', 64 * 1024));
+        let reply = request(&endless);
+        assert!(reply.starts_with("HTTP/1.1 400"), "{reply}");
+        assert_eq!(std::fs::read_dir(&folder).unwrap().count(), 3, "no part files left behind");
 
         let reply = request(b"POST /0000/send?name=x HTTP/1.1\r\nContent-Length: 1\r\n\r\nx");
         assert!(reply.starts_with("HTTP/1.1 403"), "{reply}");

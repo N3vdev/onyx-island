@@ -205,21 +205,25 @@ pub fn safe_name(raw: &str) -> String {
     }
 }
 
+/// The `n`-th choice of name: `name` itself, then "name (2).ext" and on.
+#[must_use]
+pub fn numbered(name: &str, n: u32) -> String {
+    if n <= 1 {
+        return name.to_owned();
+    }
+    match name.rsplit_once('.') {
+        Some((stem, extension)) if !stem.is_empty() => format!("{stem} ({n}).{extension}"),
+        _ => format!("{name} ({n})"),
+    }
+}
+
 /// `name` in `dir`, or "name (2).ext" and so on if that is taken.
 #[must_use]
 pub fn unique_path(dir: &Path, name: &str) -> PathBuf {
-    let first = dir.join(name);
-    if !first.exists() {
-        return first;
-    }
-    let (stem, extension) = match name.rsplit_once('.') {
-        Some((stem, extension)) if !stem.is_empty() => (stem, format!(".{extension}")),
-        _ => (name, String::new()),
-    };
-    (2..)
-        .map(|n| dir.join(format!("{stem} ({n}){extension}")))
+    (1..10_000)
+        .map(|n| dir.join(numbered(name, n)))
         .find(|path| !path.exists())
-        .unwrap_or(first)
+        .unwrap_or_else(|| dir.join(name))
 }
 
 /// Where the phone keeps it: photos and videos go to Photos, the rest to
@@ -447,6 +451,7 @@ mod tests {
         fs::write(dir.join("a (2).txt"), "x").unwrap();
         assert_eq!(unique_path(&dir, "a.txt"), dir.join("a (3).txt"));
         assert_eq!(unique_path(&dir, "b.txt"), dir.join("b.txt"));
+        assert_eq!(numbered("notes", 3), "notes (3)");
         fs::remove_dir_all(&dir).unwrap();
     }
 
