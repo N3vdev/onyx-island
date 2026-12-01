@@ -145,6 +145,10 @@ fn build_phrases(options: &TextOptions) -> Vec<Phrase> {
             });
         }
     }
+    // After the user's own entries, so theirs win a tie.
+    for (heard, name) in HEARD_AS {
+        phrases.push(Phrase { words: phrase_words(heard), rule: Rule::Text((*name).to_owned()) });
+    }
     // Longest phrase first, so "new paragraph" beats a dictionary "new".
     phrases.sort_by_key(|phrase| std::cmp::Reverse(phrase.words.len()));
     phrases
@@ -3304,6 +3308,36 @@ fn within_edits(a: &str, b: &str, limit: usize) -> bool {
     row[b.len()] <= limit
 }
 
+/// Names a speech recognizer hears as ordinary words ("clawed code"). The
+/// cleanup model is told to spell them this way, and a rewrite may introduce
+/// one only where the speaker said something that sounds like it.
+pub const SPOKEN_TERMS: &[&str] = &[
+    "Claude", "Claude Code", "Anthropic", "Opus", "Sonnet", "Haiku", "ChatGPT", "OpenAI", "Codex", "Copilot",
+    "GitHub", "Gemini", "Gemma", "Cursor", "Windsurf", "Cline", "Devin", "Perplexity", "Grok", "DeepSeek",
+    "Qwen", "Llama", "Mistral", "Kimi", "Ollama", "llama.cpp", "MCP", "Onyx", "Parakeet",
+];
+
+/// How a recognizer writes those names, always fixed (a model fixes some of
+/// them, and not every time).
+const HEARD_AS: &[(&str, &str)] = &[
+    ("clawed code", "Claude Code"),
+    ("claud code", "Claude Code"),
+    ("cloud code", "Claude Code"),
+    ("clawed", "Claude"),
+    ("claud", "Claude"),
+    ("chat gpt", "ChatGPT"),
+    ("chat g p t", "ChatGPT"),
+    ("open ai", "OpenAI"),
+    ("co pilot", "Copilot"),
+    ("deep seek", "DeepSeek"),
+    ("quen", "Qwen"),
+    ("olama", "Ollama"),
+    ("m c p", "MCP"),
+    ("git hub", "GitHub"),
+    ("wind surf", "Windsurf"),
+    ("codecs cli", "Codex CLI"),
+];
+
 /// Openers a chat model uses when it answers instead of rewriting.
 const ANSWER_OPENERS: &[&str] = &[
     "sure",
@@ -4494,6 +4528,24 @@ mod tests {
         let mut o = options();
         o.spoken_punctuation = false;
         assert_eq!(clean("a new line b", &o), "a new line b");
+    }
+
+    #[test]
+    fn ai_names_heard_as_ordinary_words_are_fixed() {
+        let options = TextOptions { filler_removal: true, spoken_punctuation: true, dictionary: Vec::new(), snippets: Vec::new() };
+        let said = clean("i asked chat gpt and clawed code about the open ai sdk", &options);
+        assert!(said.contains("ChatGPT") && said.contains("Claude Code") && said.contains("OpenAI"), "{said}");
+        // The user's own entry for the same words wins.
+        let mut own = options.clone();
+        own.dictionary.push(Replacement { from: "clawed".into(), to: "Clawed".into() });
+        assert!(clean("ask clawed now", &own).contains("Clawed"));
+    }
+
+    #[test]
+    fn a_rewrite_may_spell_a_known_name_the_speaker_said_wrongly() {
+        // "claud" -> "Claude" is a spelling fix; a name nothing sounds like is not.
+        assert_eq!(rewrite_rejection("can you ask claud to summarize this", "Can you ask Claude to summarize this?"), None);
+        assert!(rewrite_rejection("can you ask sam to summarize this", "Can you ask Claude to summarize this?").is_some());
     }
 
     #[test]

@@ -185,31 +185,32 @@ impl AddOn {
     }
 }
 
-/// On-device Onyx fine-tuned Gemma model, downloaded on demand.
-/// The local model and CPU runtime are checksum-pinned.
+/// On-device cleanup model (Qwen3.5 2B), downloaded on demand. It runs
+/// on the graphics card through the Vulkan runtime, or on the CPU without
+/// one. The model and runtime are checksum-pinned.
 pub const AI_CLEANUP: AddOn = AddOn {
     id: "ai-cleanup",
-    name: "Onyx Cleanup - Gemma 3 270M (Round 10)",
+    name: "Onyx Cleanup - Qwen3.5 2B",
     summary: "Local dictation cleanup and professional rewrite, with bounded chunks and checked fallbacks.",
-    maker: "Onyx / Google Gemma",
-    license: "Gemma terms / MIT runtime",
+    maker: "Alibaba Qwen",
+    license: "Apache-2.0 model / MIT runtime",
     dir: "ai-cleanup",
     files: &[
         ModelFile {
-            name: "llama-b11927-bin-win-cpu-x64.zip",
-            url: "https://github.com/ggml-org/llama.cpp/releases/download/b11927/llama-b11927-bin-win-cpu-x64.zip",
-            size: 24_227_896,
-            sha256: "f70b7fe800e683f58fed3199fcf9c961932307f30916498a7758dce5f1d76ce9",
+            name: "llama-b11927-bin-win-vulkan-x64.zip",
+            url: "https://github.com/ggml-org/llama.cpp/releases/download/b11927/llama-b11927-bin-win-vulkan-x64.zip",
+            size: 37_151_514,
+            sha256: "fa2917c8d61c6165f8e43ca04aaeaf3cdef289147dd37d4cdffa8de92251be37",
         },
         ModelFile {
-            name: "onyx-cleanup-270m-r10-q8_0.gguf",
-            url: "https://github.com/N3vdev/onyx-cleanup/releases/download/cleanup-r10/onyx-cleanup-270m-r10-q8_0.gguf",
-            size: 291_545_536,
-            sha256: "04b52943e16cd245b75f84d09756bd77b3a35f90063aa635e98b84b0043b4148",
+            name: "Qwen3.5-2B-Q3_K_S.gguf",
+            url: "https://huggingface.co/unsloth/Qwen3.5-2B-GGUF/resolve/f6d5376be1edb4d416d56da11e5397a961aca8ae/Qwen3.5-2B-Q3_K_S.gguf",
+            size: 1_030_947_072,
+            sha256: "21026bce70a757887bce861047c26966109206ebe2adeb7b662de9a179952d28",
         },
     ],
-    archive: Some("llama-b11927-bin-win-cpu-x64.zip"),
-    model: "onyx-cleanup-270m-r10-q8_0.gguf",
+    archive: Some("llama-b11927-bin-win-vulkan-x64.zip"),
+    model: "Qwen3.5-2B-Q3_K_S.gguf",
     program: "llama-server.exe",
 };
 

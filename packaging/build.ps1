@@ -69,7 +69,7 @@ if (-not $crt) { throw "Visual C++ redistributable DLLs not found" }
 # --- Stage ---------------------------------------------------------------
 # Verify the local cleanup payload before replacing any packaging workspace.
 $cleanupFiles = @(
-    @{ Name = 'llama-b11927-bin-win-cpu-x64.zip'; Hash = 'f70b7fe800e683f58fed3199fcf9c961932307f30916498a7758dce5f1d76ce9' }
+    @{ Name = 'llama-b11927-bin-win-vulkan-x64.zip'; Hash = 'fa2917c8d61c6165f8e43ca04aaeaf3cdef289147dd37d4cdffa8de92251be37' }
 )
 foreach ($file in $cleanupFiles) {
     $source = Join-Path (Join-Path $release 'models') $file.Name

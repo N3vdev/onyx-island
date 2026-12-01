@@ -902,7 +902,7 @@ fn models_page(tour: &mut Tour, ui: &mut egui::Ui) {
         ui,
         AI_CLEANUP.id,
         "AI cleanup",
-        &format!("Onyx Cleanup, based on Gemma 3 270M \u{b7} Optional \u{b7} {}", megabytes(cleanup_size)),
+        &format!("Onyx Cleanup, Qwen3.5 2B \u{b7} Optional \u{b7} {}", megabytes(cleanup_size)),
         "Tidies what you said: drops the ums and false starts, applies your corrections and formats lists.",
         false,
     );
@@ -952,8 +952,7 @@ fn models_page(tour: &mut Tour, ui: &mut egui::Ui) {
     ui.add_space(26.0);
     ui.label(
         RichText::new(
-            "Parakeet by NVIDIA, licensed CC-BY-4.0. The cleanup model is a fine-tune of Gemma 3; Gemma is \
-             provided under and subject to the Gemma Terms of Use found at ai.google.dev/gemma/terms.",
+            "Parakeet by NVIDIA, licensed CC-BY-4.0. The cleanup model is Qwen3.5 2B by Alibaba, licensed Apache-2.0.",
         )
         .small()
         .color(MUTED),

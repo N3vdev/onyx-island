@@ -31,8 +31,8 @@ document conversion is excluded. Outputs are saved beside the originals with
 collision-safe names; the original files remain unchanged. The converter adds
 package disk space but has no idle helper process.
 
-The pinned CPU runtime archive must be staged under `target/release/models`:
-`llama-b11927-bin-win-cpu-x64.zip`. The builder verifies its checksum, extracts
+The pinned Vulkan runtime archive (graphics card, CPU without one) must be staged under `target/release/models`:
+`llama-b11927-bin-win-vulkan-x64.zip`. The builder verifies its checksum, extracts
 its server and DLLs into `models/ai-cleanup/runtime`, and includes app-local
 Visual C++ DLLs. Runtime executable code stays inside the package.
 

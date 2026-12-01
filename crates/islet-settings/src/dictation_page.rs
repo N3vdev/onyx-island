@@ -888,9 +888,9 @@ fn ai_cleanup_card(app: &mut SettingsApp, ui: &mut egui::Ui) {
 
     ui.label(
         RichText::new(
-            "Onyx Cleanup runs Gemma 3 270M locally on your CPU. Long dictation is processed in short chunks, \
+            "Onyx Cleanup runs Qwen3.5 2B locally on your graphics card (or your CPU if there is none). Long dictation is processed in short chunks, \
              with correction rules and fact checks before insertion. Rejected chunks keep the rule-cleaned text. \
-             Download the 278 MiB model once to use AI cleanup offline. Cleanup quality and time vary with the passage."
+             Download the 0.96 GiB model once to use AI cleanup offline. Cleanup quality and time vary with the passage."
         )
         .small()
         .color(MUTED),

@@ -720,7 +720,15 @@ pub(super) fn rejection(original: &str, rewrite: &str) -> Option<RewriteRejectio
     let after_words: BTreeSet<_> = after.iter().map(norm).collect();
     // Capitalization can change during cleanup without introducing or losing
     // a name. Compare protected names against all words on the opposite side.
-    if !entities(&before).is_subset(&after_words) || !entities(&after).is_subset(&before_words) {
+    // A known name may replace what the recognizer heard it as ("clawed" for
+    // Claude): the said word and the name sound alike, within a few edits.
+    let names: Vec<String> = super::SPOKEN_TERMS.iter().flat_map(|term| term.split(' ')).map(str::to_lowercase).collect();
+    let alike = |said: &str, name: &str| super::within_edits(said, name, if said.len().min(name.len()) >= 5 { 3 } else { 2 });
+    let heard = |entity: &String| names.iter().any(|name| name == entity && before_words.iter().any(|said| alike(said, name)));
+    let corrected = |entity: &String| names.iter().any(|name| after_words.contains(name) && alike(entity, name));
+    if !entities(&before).iter().all(|entity| after_words.contains(entity) || corrected(entity))
+        || !entities(&after).iter().all(|entity| before_words.contains(entity) || heard(entity))
+    {
         return Some(RewriteRejection::Entity);
     }
     let missing_terminal_punctuation = before.last().is_some_and(|t| !t.ends_sentence());
