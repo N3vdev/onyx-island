@@ -314,6 +314,34 @@ pub fn merge_detail_lines(mut overview: Vec<OcrLine>, detail: Vec<OcrLine>) -> V
     overview
 }
 
+/// Hashes, addresses and keys ("0x2b78…") are only 0-9 and a-f, so a letter
+/// the recognizer read in place of a lookalike digit is certain: "O" and "o"
+/// are 0, "l" and "I" are 1. Applied to a word that is all hex-like characters
+/// with an "0x" start or at least 16 characters (too long, and too odd, to be
+/// a real word); anything else is returned unchanged.
+fn repair_hex(word: &str) -> String {
+    let core_end = word.trim_end_matches(|c: char| !c.is_alphanumeric()).len();
+    let (core, tail) = word.split_at(core_end);
+    let (prefix, digits) = match core.get(..2) {
+        Some(p) if p.eq_ignore_ascii_case("0x") || p.eq_ignore_ascii_case("ox") => ("0x", &core[2..]),
+        _ => ("", core),
+    };
+    let hexish = |c: char| c.is_ascii_hexdigit() || matches!(c, 'O' | 'o' | 'l' | 'I');
+    let long_enough = if prefix.is_empty() { digits.len() >= 16 } else { digits.len() >= 8 };
+    if !long_enough || !digits.chars().all(hexish) {
+        return word.to_owned();
+    }
+    let fixed: String = digits
+        .chars()
+        .map(|c| match c {
+            'O' | 'o' => '0',
+            'l' | 'I' => '1',
+            other => other,
+        })
+        .collect();
+    format!("{prefix}{fixed}{tail}")
+}
+
 fn lines_from_result(result: &OcrResult, mapping: OcrMapping) -> anyhow::Result<Vec<OcrLine>> {
     let mut lines = Vec::new();
     for line in result.Lines()? {
@@ -321,7 +349,7 @@ fn lines_from_result(result: &OcrResult, mapping: OcrMapping) -> anyhow::Result<
         for word in line.Words()? {
             let rect = word.BoundingRect()?;
             words.push(OcrWord {
-                text: word.Text()?.to_string(),
+                text: repair_hex(&word.Text()?.to_string()),
                 x: rect.X as f64 * mapping.x_scale + mapping.x_offset,
                 y: rect.Y as f64 * mapping.y_scale + mapping.y_offset,
                 width: rect.Width as f64 * mapping.x_scale,
@@ -370,6 +398,18 @@ fn lines_from_result(result: &OcrResult, mapping: OcrMapping) -> anyhow::Result<
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn lookalike_letters_in_hex_strings_become_digits() {
+        let hash = "0x2b784a9b8532f564d3de9ef09bf2d217612e3f32235869e7adf800a09309f025";
+        assert_eq!(repair_hex(&hash.replacen("0x", "Ox", 1)), hash);
+        assert_eq!(repair_hex(&format!("{}.", hash.replace('0', "O"))), format!("{hash}."));
+        assert_eq!(repair_hex("0xdeadbeefIl"), "0xdeadbeef11");
+        // Ordinary words, short ids and non-hex text stay as read.
+        for word in ["Hello", "Oxford", "color", "0xZZ", "Illinoisabcdefgh12345", "2b784a9b"] {
+            assert_eq!(repair_hex(word), word);
+        }
+    }
+
     use super::*;
 
     fn line(words: &[(&str, f64, f64, f64, f64)]) -> OcrLine {
